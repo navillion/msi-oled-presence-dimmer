@@ -47,9 +47,10 @@ Set the monitor to **System Mode** (so the firmware leaves you alone) and run th
 ## Install
 
 ```bash
-git clone <this repo> && cd <repo>
-./build.sh            # builds build/PresenceDim.app
-open build/PresenceDim.app
+git clone https://github.com/navillion/msi-oled-presence-dimmer.git
+cd msi-oled-presence-dimmer
+./build.sh install
+open ~/Applications/PresenceDim.app
 ```
 
 Or run `./build.sh install` to copy it to `~/Applications` and launch it at login (a per-user
