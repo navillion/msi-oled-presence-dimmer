@@ -17,6 +17,12 @@ final class PresenceSensor {
     private(set) var stateSince = Date()
     var onChange: ((State) -> Void)?
 
+    /// Whether the sensor thinks someone is facing the screen; nil while it isn't reporting.
+    private(set) var attentive: Bool? {
+        didSet { if attentive != oldValue { onAttentionChange?() } }
+    }
+    var onAttentionChange: (() -> Void)?
+
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
     private var devices = Set<IOHIDDevice>()
     private let reportBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
@@ -52,6 +58,7 @@ final class PresenceSensor {
     func reactivate() { devices.forEach(activate) }
 
     private func set(_ s: State) {
+        if s == .silent || s == .notConnected { attentive = nil }
         guard s != state else { return }
         state = s
         stateSince = Date()
@@ -65,18 +72,19 @@ final class PresenceSensor {
         // Raw reports, not value callbacks: those only fire on changes, so a launch while someone is
         // already sitting there would never learn the current state.
         IOHIDDeviceRegisterInputReportCallback(device, reportBuffer, 64, { ctx, _, _, _, id, report, len in
-            guard id == 1, len >= 4 else { return } // report 2 is the ambient light sensor
+            guard id == 1, len >= 5 else { return } // report 2 is the ambient light sensor
             Unmanaged<PresenceSensor>.fromOpaque(ctx!).takeUnretainedValue()
-                .received(sensorState: report[1], presence: report[3])
+                .received(sensorState: report[1], presence: report[3], attention: report[4])
         }, ctx)
         activate(device)
     }
 
     /// Input report 1: [0]=id [1]=sensor state (2 = ready) [2]=event [3]=presence [4]=attention
-    private func received(sensorState: UInt8, presence: UInt8) {
+    private func received(sensorState: UInt8, presence: UInt8, attention: UInt8) {
         guard sensorState == 2 else { return }
         lastReport = Date()
         set(presence != 0 ? .present : .absent)
+        attentive = presence != 0 && attention != 0
     }
 
     private func removed(_ device: IOHIDDevice) {

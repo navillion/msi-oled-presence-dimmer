@@ -57,8 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .displayOff: name = "moon.zzz.fill"
         }
         let img = NSImage(systemSymbolName: name, accessibilityDescription: "OLED Presence Dimmer")
-        img?.isTemplate = true
-        item.button?.image = img
+        if s.useSensor, s.orangeWhenAway, dimmer.sensor.attentive == false {
+            let orange = img?.withSymbolConfiguration(.init(paletteColors: [.systemOrange]))
+            orange?.isTemplate = false // template images are always drawn in the menu bar's own color
+            item.button?.image = orange
+        } else {
+            img?.isTemplate = true
+            item.button?.image = img
+        }
     }
 
     // Rebuilt on every open so the status lines are live.
@@ -105,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         sub("Presence Sensor (Experimental)") { m in
             action("Use AI Care sensor if it reports", #selector(toggleSensor), on: s.useSensor, to: m)
+            action("Orange icon when I'm not looking", #selector(toggleOrange), on: s.orangeWhenAway, to: m)
             m.addItem(.separator())
             for sec in [15, 30, 60, 120] {
                 action("Dim \(sec < 60 ? "\(sec)s" : "\(sec / 60) min") after you walk away", #selector(setAbsent(_:)),
@@ -125,7 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func setOff(_ i: NSMenuItem) { s.displayOffAfter = TimeInterval(i.tag) }
     @objc private func toggleAssertions() { s.respectAssertions.toggle() }
     @objc private func setMethod(_ i: NSMenuItem) { s.method = DimMethod(rawValue: i.representedObject as? String ?? "") ?? .hardware }
-    @objc private func toggleSensor() { s.useSensor.toggle() }
+    @objc private func toggleSensor() { s.useSensor.toggle(); updateIcon() }
+    @objc private func toggleOrange() { s.orangeWhenAway.toggle(); updateIcon() }
     @objc private func setAbsent(_ i: NSMenuItem) { s.absentTimeout = TimeInterval(i.tag) }
     @objc private func dimNow() {
         // Let the click's own mouse-up settle before dimming, or it would immediately count as activity.

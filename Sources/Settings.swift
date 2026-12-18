@@ -17,6 +17,7 @@ final class Settings {
             "method": DimMethod.hardware.rawValue,
             "useSensor": true,
             "absentTimeout": 30.0,       // dim this soon when the sensor reports nobody there
+            "orangeWhenAway": false,     // orange menu bar icon while the sensor sees nobody looking
         ])
     }
 
@@ -31,6 +32,8 @@ final class Settings {
     }
     var useSensor: Bool { get { d.bool(forKey: "useSensor") } set { d.set(newValue, forKey: "useSensor") } }
     var absentTimeout: TimeInterval { get { d.double(forKey: "absentTimeout") } set { d.set(newValue, forKey: "absentTimeout") } }
+
+    var orangeWhenAway: Bool { get { d.bool(forKey: "orangeWhenAway") } set { d.set(newValue, forKey: "orangeWhenAway") } }
 
     /// Brightness to restore if the app quit/crashed while the monitor was dimmed.
     var pendingRestore: Int? {

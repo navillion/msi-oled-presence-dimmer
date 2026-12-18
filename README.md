@@ -68,6 +68,7 @@ Then on the monitor's OSD: **AI Care Sensor → System Mode**.
 | Don't Dim While Video Plays | on |
 | Dimming Method | Monitor brightness (DDC/CI) |
 | Presence Sensor (Experimental) | on, dims 30 s after you leave |
+| Orange icon when I'm not looking (in the sensor menu) | off; turns the menu bar icon orange while the sensor sees nobody facing the screen |
 | Dim Now | for testing; move the mouse to restore |
 
 ## Diagnostics

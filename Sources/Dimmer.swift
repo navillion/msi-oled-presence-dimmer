@@ -46,6 +46,7 @@ final class Dimmer {
             settings.pendingRestore = nil
         }
         sensor.onChange = { [weak self] s in self?.sensorChanged(s) }
+        sensor.onAttentionChange = { [weak self] in self?.onUpdate?() }
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
