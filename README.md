@@ -3,7 +3,7 @@
 A small menu bar app that brings Windows-style **"System Mode" AI Care dimming** to macOS for MSI
 QD-OLED monitors. It was built and tested on the **MSI MPG 341CQR QD-OLED X36** (34" 3440×1440, 360 Hz).
 
-> Not affiliated with or endorsed by MSI. It uses a private Apple API for DDC/CI. Use at your own risk.
+> This app also gives you access to control volume and brightness (same way that MonitorControl does)
 
 ## The problem
 
