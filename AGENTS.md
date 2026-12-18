@@ -11,7 +11,7 @@ MSI QD-OLEDs with an "AI Care Sensor" have two modes. **System Mode** passes the
 sensor to the OS. Windows 11 Presence Sensing then dims or locks when the user leaves. **Monitor Mode**
 lets the monitor's firmware decide on its own, and it often dims while the user is sitting there.
 macOS has no presence-sensing feature, so System Mode does nothing on a Mac. This app takes the OS's
-place. It watches user activity (and the sensor, if it ever reports) and dims the panel over DDC/CI.
+place. It watches user activity and the presence sensor, and dims the panel over DDC/CI.
 
 ## Hardware facts (MSI MPG 341CQR QD-OLED X36, Apple Silicon, macOS 26/27)
 
@@ -33,32 +33,28 @@ Measured, not assumed. Re-verify on other models with the scripts in `tools/`.
       Feature report 1 is 15 bytes:
       `[0]id [1]connection type [2]flags [3]reporting state [4]power state [5]sensor state
        [6]detection type [7..10]report interval ms (LE u32) [11..14]min interval`.
-      Selector values are 0-based indexes: reporting `1` = All Events, power `1` = D0 Full Power.
+      **Selector values count from 1**, although the report descriptor declares logical minimum 0:
+      reporting `2` = All Events, power `2` = D0 Full Power, sensor state `2` = Ready.
+      Input report 1 is 5 bytes: `[0]id [1]sensor state [2]event [3]presence [4]attention`.
     - Report ID 14: vendor page `0xFF00`, 55-byte in/out/feature. Purpose unknown. GET FEATURE fails.
   - The user's keyboard/mouse can also be on the monitor's KVM hub. They still count as normal macOS
     HID input for idle detection.
 
-## What was tried with the presence sensor (and failed)
+## Turning on the presence sensor
 
-The goal was a true port of System Mode: read presence from the sensor.
+Write feature report 1 with reporting = `2` and power = `2`. Input report 1 then arrives about every
+200 ms, e.g. `01 02 02 01 01` (ready, person present, attention detected). No vendor handshake or MSI
+software is needed. Measured with the OSD on AI Care = System Mode.
 
-1. Opened the device with `IOHIDManager` (non-exclusive). Feature report 1 showed reporting state =
-   No Events and power = Undefined. No host had activated it.
-2. Wrote reporting = All Events and power = D0, with intervals of 1000 and 500 ms. Read-back confirmed
-   the writes. **No report-ID-1 input reports ever arrived.** Sensor state stayed `0` (Undefined), and
-   GET_REPORT(Input, 1) returned all zeros.
-3. Repeated with the OSD set to System Mode and to Monitor Mode: no change.
-4. Cycled the power states (D4 → D0, D0 → D1, threshold reporting): no change.
-5. Opened the device with `kIOHIDOptionsTypeSeizeDevice` (exclusive): no change.
+An earlier version wrote `1`/`1`, trusting the descriptor's 0-based numbering. The firmware accepts and
+reads back those values, but to it they mean "No Events" and "Undefined", so it stays silent. The clue
+was the ambient light sensor on the same chip: macOS sets it to `2`/`2` and it works.
 
-The likely cause is a vendor handshake (report 14 on the sensor, or the MSI `1462:3fa4` channel) that
-Windows-side MSI software or firmware logic performs. **Promising next step:** on a Windows machine in
-System Mode, capture USB traffic with USBPcap + Wireshark from plug-in until Windows shows presence
-working, then replay the vendor writes from macOS. Don't spend more time on generic HID-sensor
-activation; that path is exhausted.
+GET_REPORT(Input, 1) returns zeros and feature byte 5 (sensor state) stays `0` even while the sensor is
+working. Judge it only by the interrupt reports.
 
-The app still enables the sensor on attach and listens for `0x04B1`. If it ever reports, the app uses
-it automatically (`PresenceSensor` → `Dimmer.effectiveTimeout` / `sensorChanged`).
+The app reads raw reports, not value callbacks, because those fire only on changes. If no report
+arrives for 5 s it treats the sensor as "no data" and activates it again.
 
 ## Architecture
 

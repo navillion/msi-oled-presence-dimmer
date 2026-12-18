@@ -32,8 +32,8 @@ Set the monitor to **System Mode** (so the firmware leaves you alone) and run th
 - Optionally turns the display off after a further delay. A software (gamma) mode covers cases where
   DDC brightness is locked, such as some HDR modes.
 - **Presence sensor support (experimental)**: the app turns on the monitor's built-in sensor the way
-  Windows does. Current firmware doesn't send presence data to macOS, so idle time is the main signal.
-  If that changes, the app dims sooner when you walk away and restores when you return.
+  Windows does. It dims sooner when you walk away and restores when you return. Idle time still applies
+  while you're sitting there.
   See [AGENTS.md](AGENTS.md) for the investigation.
 
 ## Requirements
@@ -67,7 +67,7 @@ Then on the monitor's OSD: **AI Care Sensor → System Mode**.
 | Then Turn Display Off | Never (macOS display sleep still applies) |
 | Don't Dim While Video Plays | on |
 | Dimming Method | Monitor brightness (DDC/CI) |
-| Presence Sensor (Experimental) | on, dims 30 s after you leave (if the sensor reports) |
+| Presence Sensor (Experimental) | on, dims 30 s after you leave |
 | Dim Now | for testing; move the mouse to restore |
 
 ## Diagnostics

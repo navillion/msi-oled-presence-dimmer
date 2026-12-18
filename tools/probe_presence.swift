@@ -14,8 +14,8 @@ func getFeature(_ id: Int) -> [UInt8] {
 }
 var f = getFeature(1); print("feature1 before:", hex(f))
 if f.count >= 15 && f[0] == 1 {
-  f[3] = 1   // reporting state -> All Events (0x0841)
-  f[4] = 1   // power state -> D0 Full Power (0x0851)
+  f[3] = 2   // reporting state -> All Events (firmware counts from 1)
+  f[4] = 2   // power state -> D0 Full Power (firmware counts from 1)
   if CommandLine.arguments.count > 1, let ms = UInt32(CommandLine.arguments[1]) { withUnsafeBytes(of: ms.littleEndian) { for i in 0..<4 { f[7+i] = $0[i] } } }
   let r = IOHIDDeviceSetReport(dev, kIOHIDReportTypeFeature, 1, f, f.count)
   print("set:", String(format: "0x%08x", r))

@@ -6,8 +6,10 @@ import IOKit.hid
 ///
 /// It is a standard HID Sensor (usage page 0x20, Human Presence 0x11). On Windows the sensor class
 /// driver powers it on; here we do the same by writing its feature report (Reporting State = All Events,
-/// Power State = D0). Observed on firmware shipped late 2025: the sensor accepts this but never sends
-/// presence data to macOS, so the app treats it as optional — idle time is the primary signal.
+/// Power State = D0). It then reports about every 200 ms, whether or not anything changed.
+///
+/// The firmware numbers its selectors from 1 even though its report descriptor says they start at 0.
+/// Writing the 0-based values is accepted but means "no events, power undefined", i.e. silence.
 final class PresenceSensor {
     enum State: String { case notConnected = "not connected", silent = "connected, no data", present, absent }
 
@@ -18,6 +20,9 @@ final class PresenceSensor {
     private let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
     private var devices = Set<IOHIDDevice>()
     private let reportBuffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 64)
+    private var lastReport = Date.distantPast
+    private var watchdog: Timer?
+    private static let staleAfter: TimeInterval = 5
 
     init() {
         IOHIDManagerSetDeviceMatching(manager, [kIOHIDVendorIDKey: 0x36EF, kIOHIDProductIDKey: 0x5450] as CFDictionary)
@@ -28,8 +33,19 @@ final class PresenceSensor {
         IOHIDManagerRegisterDeviceRemovalCallback(manager, { ctx, _, _, device in
             Unmanaged<PresenceSensor>.fromOpaque(ctx!).takeUnretainedValue().removed(device)
         }, ctx)
-        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue)
+        IOHIDManagerScheduleWithRunLoop(manager, CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue)
         IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
+
+        // The sensor forgets its configuration when it loses power (sleep, KVM switch). Don't act on an
+        // old reading: drop to "no data" and switch it on again.
+        let t = Timer(timeInterval: Self.staleAfter, repeats: true) { [weak self] _ in
+            guard let self, !self.devices.isEmpty,
+                  Date().timeIntervalSince(self.lastReport) > Self.staleAfter else { return }
+            self.set(.silent)
+            self.reactivate()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        watchdog = t
     }
 
     /// Re-send the power-on configuration (e.g. after system wake).
@@ -46,13 +62,21 @@ final class PresenceSensor {
         devices.insert(device)
         if state == .notConnected { set(.silent) }
         let ctx = Unmanaged.passUnretained(self).toOpaque()
-        IOHIDDeviceRegisterInputValueCallback(device, { ctx, _, _, value in
-            let el = IOHIDValueGetElement(value)
-            guard IOHIDElementGetUsagePage(el) == 0x20, IOHIDElementGetUsage(el) == 0x04B1 else { return }
-            let present = IOHIDValueGetIntegerValue(value) != 0
-            Unmanaged<PresenceSensor>.fromOpaque(ctx!).takeUnretainedValue().set(present ? .present : .absent)
+        // Raw reports, not value callbacks: those only fire on changes, so a launch while someone is
+        // already sitting there would never learn the current state.
+        IOHIDDeviceRegisterInputReportCallback(device, reportBuffer, 64, { ctx, _, _, _, id, report, len in
+            guard id == 1, len >= 4 else { return } // report 2 is the ambient light sensor
+            Unmanaged<PresenceSensor>.fromOpaque(ctx!).takeUnretainedValue()
+                .received(sensorState: report[1], presence: report[3])
         }, ctx)
         activate(device)
+    }
+
+    /// Input report 1: [0]=id [1]=sensor state (2 = ready) [2]=event [3]=presence [4]=attention
+    private func received(sensorState: UInt8, presence: UInt8) {
+        guard sensorState == 2 else { return }
+        lastReport = Date()
+        set(presence != 0 ? .present : .absent)
     }
 
     private func removed(_ device: IOHIDDevice) {
@@ -69,8 +93,8 @@ final class PresenceSensor {
         guard IOHIDDeviceGetReport(device, kIOHIDReportTypeFeature, 1, &buf, &len) == kIOReturnSuccess,
               len >= 11, buf[0] == 1 else { return }
         var f = Array(buf[0..<len])
-        f[3] = 1 // Reporting State: All Events
-        f[4] = 1 // Power State: D0 Full Power
+        f[3] = 2 // Reporting State: All Events (1-based, see above)
+        f[4] = 2 // Power State: D0 Full Power (1-based)
         let interval = UInt32(500).littleEndian
         withUnsafeBytes(of: interval) { for i in 0..<4 { f[7 + i] = $0[i] } }
         IOHIDDeviceSetReport(device, kIOHIDReportTypeFeature, 1, f, f.count)

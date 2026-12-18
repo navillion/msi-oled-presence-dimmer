@@ -69,10 +69,12 @@ final class Dimmer {
 
     var idle: TimeInterval { min(Self.hardwareIdle(), Date().timeIntervalSince(baseline)) }
 
+    /// Idle time at which to dim. Once the sensor sees nobody, that's `absentTimeout` after they left
+    /// (not after their last input), so a brief misreading while someone is reading doesn't dim.
     var effectiveTimeout: TimeInterval {
-        var t = settings.idleTimeout
-        if settings.useSensor, sensor.state == .absent { t = min(t, settings.absentTimeout) }
-        return t
+        guard settings.useSensor, sensor.state == .absent else { return settings.idleTimeout }
+        let idleWhenLeft = max(0, idle - Date().timeIntervalSince(sensor.stateSince))
+        return min(settings.idleTimeout, idleWhenLeft + settings.absentTimeout)
     }
 
     /// Apps holding "prevent display sleep" assertions (video players, browsers playing video, calls).
