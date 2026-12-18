@@ -19,7 +19,8 @@ Measured, not assumed. Re-verify on other models with the scripts in `tools/`.
 
 - **Video**: HDMI or USB-C (DP alt mode). DDC/CI over the M4 Pro's built-in HDMI works through
   `IOAVService` (`DCPAVServiceProxy`, `Location = External`). I2C chip `0x37`, data address `0x51`.
-  - VCP `0x10` brightness (0–100), `0x12` contrast, `0x60` input source (HDMI-2 reads `18`), `0xD6` power mode.
+  - VCP `0x10` brightness (0–100), `0x12` contrast, `0x60` input source (HDMI-2 reads `18`), `0x62` speaker
+    volume (0–100), `0xD6` power mode. `0x8D` (mute) is unsupported, so muting sets the volume to 0.
   - Writes give no acknowledgement. Verify by reading back. Space transactions about 40–50 ms apart.
 - **USB upstream** (the USB-C cable also carries USB) exposes, behind a VIA Labs hub:
   - `1462:3fa4` "MSI Monitor …": vendor HID (usage page `0xFF00`, 264-byte feature reports). This is
@@ -63,6 +64,9 @@ Sources/
   main.swift        CLI diagnostics (--status, --test-dim), menu bar UI, LaunchAgent login toggle
   Dimmer.swift      state machine: active → dimmed → displayOff, tick every 0.25 s
   DDC.swift         IOAVService DDC/CI read/write (private API via @_silgen_name)
+  Controls.swift    menu slider rows, SF Symbol choice
+  LevelHUD.swift    level display for key presses, modeled on the macOS 27.2 one
+  MediaKeys.swift   event tap for volume/mute/brightness keys, check for HDMI/DP audio output
   HIDWatchers.swift PresenceSensor (HID sensor activation + input values), MonitorUSBWatcher (KVM signal)
   Settings.swift    UserDefaults (domain com.local.presencedim)
 tools/              standalone probes used for reverse engineering (descriptor dump, sensor, DDC)
@@ -86,6 +90,10 @@ going offline, and `PreventUserIdleDisplaySleep` power assertions (video or call
 - **Never dim a screen another computer is using** (shared monitor, KVM). Keep both KVM checks.
 - **Idle comes from `.hidSystemState`**, i.e. real hardware events. It needs no Accessibility or Input
   Monitoring permission. Keep it that way.
+  The optional volume/brightness keys do need Accessibility. That stays opt-in, and the event tap must ask
+  for system-defined events only, never key presses, so the app can't see typing.
+- **All brightness changes go through `Dimmer`.** `setBrightness` also updates the value to restore, so a
+  change made while dimmed isn't undone or lost.
 - Only read brightness right before dimming. Users change brightness through the OSD, and that value
   must be the one restored.
 
@@ -97,6 +105,8 @@ going offline, and `PreventUserIdleDisplaySleep` power assertions (video or call
   **Warn the user before `--test-dim`; their screen goes dark.**
 - The end-to-end check needs a human. Ask them to keep hands off for longer than the timeout, then move
   the mouse. Unified-log `NSLog` lines may be filtered from `log stream`; don't rely on them.
+- Ad-hoc signed builds lose their Accessibility permission whenever the binary changes. Remove the old entry
+  in System Settings and add the app again.
 - There are no unit tests yet. Good candidates: pull the state machine out behind injectable
   idle/blocker/DDC protocols.
 

@@ -13,6 +13,7 @@ enum VCP: UInt8 {
     case brightness = 0x10
     case contrast = 0x12
     case inputSource = 0x60
+    case volume = 0x62
 }
 
 /// DDC/CI over the first external display link. All calls are blocking; call off the main thread.

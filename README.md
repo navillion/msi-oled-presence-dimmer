@@ -35,6 +35,9 @@ Set the monitor to **System Mode** (so the firmware leaves you alone) and run th
   Windows does. It dims sooner when you walk away and restores when you return. Idle time still applies
   while you're sitting there.
   See [AGENTS.md](AGENTS.md) for the investigation.
+- **Brightness and volume controls**: sliders in the menu change the monitor's own brightness and speaker
+  volume. Optionally, the keyboard's volume, mute and brightness keys do too, with a level display that
+  looks like the one in macOS 27.2. This helps because macOS has no volume control for HDMI/DisplayPort audio.
 
 ## Requirements
 
@@ -62,6 +65,8 @@ Then on the monitor's OSD: **AI Care Sensor → System Mode**.
 
 | Item | Default |
 |---|---|
+| Brightness, Volume | the monitor's current values; click the speaker to mute |
+| Dim Automatically | on |
 | Dim After Inactivity | 2 minutes (30 s – 30 min) |
 | Dim To | brightness 0 |
 | Then Turn Display Off | Never (macOS display sleep still applies) |
@@ -69,12 +74,13 @@ Then on the monitor's OSD: **AI Care Sensor → System Mode**.
 | Dimming Method | Monitor brightness (DDC/CI) |
 | Presence Sensor (Experimental) | on, dims 30 s after you leave |
 | Orange icon when I'm not looking (in the sensor menu) | off; turns the menu bar icon orange while the sensor sees nobody facing the screen |
+| Volume & Brightness Keys Control Monitor | off; needs Accessibility permission. Volume keys are only taken over while sound goes to the monitor. Option+Shift makes 1% steps |
 | Dim Now | for testing; move the mouse to restore |
 
 ## Diagnostics
 
 ```bash
-build/PresenceDim.app/Contents/MacOS/PresenceDim --status      # idle time, assertions, sensor, KVM, brightness, input
+build/PresenceDim.app/Contents/MacOS/PresenceDim --status      # idle time, assertions, sensor, KVM, brightness, volume, input
 build/PresenceDim.app/Contents/MacOS/PresenceDim --test-dim 0  # dims for 3 s, then restores
 ```
 

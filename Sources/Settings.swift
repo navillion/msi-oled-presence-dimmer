@@ -17,6 +17,7 @@ final class Settings {
             "method": DimMethod.hardware.rawValue,
             "useSensor": true,
             "absentTimeout": 30.0,       // dim this soon when the sensor reports nobody there
+            "mediaKeys": false,          // volume/brightness keys control the monitor (needs Accessibility)
             "orangeWhenAway": false,     // orange menu bar icon while the sensor sees nobody looking
         ])
     }
@@ -34,6 +35,14 @@ final class Settings {
     var absentTimeout: TimeInterval { get { d.double(forKey: "absentTimeout") } set { d.set(newValue, forKey: "absentTimeout") } }
 
     var orangeWhenAway: Bool { get { d.bool(forKey: "orangeWhenAway") } set { d.set(newValue, forKey: "orangeWhenAway") } }
+
+    var mediaKeys: Bool { get { d.bool(forKey: "mediaKeys") } set { d.set(newValue, forKey: "mediaKeys") } }
+
+    /// Volume to go back to after muting; nil when not muted.
+    var volumeBeforeMute: Int? {
+        get { d.object(forKey: "volumeBeforeMute") as? Int }
+        set { if let v = newValue { d.set(v, forKey: "volumeBeforeMute") } else { d.removeObject(forKey: "volumeBeforeMute") } }
+    }
 
     /// Brightness to restore if the app quit/crashed while the monitor was dimmed.
     var pendingRestore: Int? {

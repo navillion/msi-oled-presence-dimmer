@@ -16,6 +16,7 @@ if args.count > 1 {
         print("monitor USB (KVM): \(usb.connected ? "connected" : "not connected")")
         if let ddc = DDC() {
             print("brightness:        \(ddc.read(.brightness).map { "\($0.current)/\($0.max)" } ?? "read failed")")
+            print("volume:            \(ddc.read(.volume).map { "\($0.current)/\($0.max)" } ?? "not supported")")
             print("input source:      \(ddc.read(.inputSource).map { "\($0.current)" } ?? "read failed")")
         } else { print("DDC:               no external display service") }
     case "--test-dim":
@@ -36,6 +37,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var item: NSStatusItem!
     private var dimmer: Dimmer!
     private let s = Settings.shared
+    private let keys = MediaKeys()
+    private lazy var hud: LevelHUD = {
+        let h = LevelHUD()
+        h.onSlide = { [weak self] kind, f in
+            guard let d = self?.dimmer else { return }
+            switch kind {
+            case .brightness: if let m = d.brightness?.max { d.setBrightness(Int((f * Double(m)).rounded())) }
+            case .volume: if let m = d.volume?.max { d.setVolume(Int((f * Double(m)).rounded())) }
+            }
+        }
+        return h
+    }()
+    private var brightnessRow: SliderRow?
+    private var volumeRow: SliderRow?
 
     func applicationDidFinishLaunching(_ n: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -44,7 +59,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         dimmer = Dimmer()
         dimmer.onUpdate = { [weak self] in self?.updateIcon() }
+        dimmer.onLevelsChange = { [weak self] in self?.showLevels() }
+        keys.handler = { [weak self] in self?.handleKey($0) ?? false }
+        if s.mediaKeys { keys.start() }
         updateIcon()
+    }
+
+    private func showLevels() {
+        if let b = dimmer.brightness { brightnessRow?.show(b.fraction) }
+        if let v = dimmer.volume { volumeRow?.show(v.fraction) }
+    }
+
+    // MARK: Keyboard
+
+    private func handleKey(_ p: MediaKeys.Press) -> Bool {
+        switch p.key {
+        case .volumeUp, .volumeDown, .mute:
+            guard dimmer.volume != nil, AudioOutput.isMonitorWithoutVolume() else { return false }
+            guard p.isDown else { return true }
+            let done = { [self] in showHUD(.volume, dimmer.volume) }
+            if p.key != .mute { dimmer.stepVolume(up: p.key == .volumeUp, fine: p.fine, then: done) }
+            else if !p.isRepeat { dimmer.toggleMute(then: done) }
+        case .brightnessUp, .brightnessDown:
+            // With the MacBook open, the keys keep working on its own screen while the pointer is there.
+            guard dimmer.brightness != nil, !pointerOnBuiltInScreen() else { return false }
+            guard p.isDown else { return true }
+            dimmer.stepBrightness(up: p.key == .brightnessUp, fine: p.fine) { [self] in showHUD(.brightness, dimmer.brightness) }
+        }
+        return true
+    }
+
+    private func showHUD(_ kind: LevelHUD.Kind, _ level: Dimmer.Level?) {
+        guard let level else { return }
+        showLevels()
+        hud.show(kind, level: level.fraction, on: dimmer.externalDisplayID())
+    }
+
+    private func pointerOnBuiltInScreen() -> Bool {
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) }
+        guard let id = screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return false }
+        return CGDisplayIsBuiltin(id) != 0
     }
 
     func applicationWillTerminate(_ n: Notification) { dimmer.restoreBlocking() }
@@ -80,13 +134,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let i = NSMenuItem(title: t, action: nil, keyEquivalent: ""); let m = NSMenu(); build(m); i.submenu = m; menu.addItem(i)
         }
 
-        info("OLED Presence Dimmer")
+        brightnessRow = nil
+        volumeRow = nil
+        func slider(_ row: SliderRow) -> SliderRow { let i = NSMenuItem(); i.view = row; menu.addItem(i); return row }
+        if let max = dimmer.brightness?.max {
+            brightnessRow = slider(SliderRow(name: "Brightness", symbol: Symbols.brightness) { [dimmer] in
+                dimmer?.setBrightness(Int(($0 * Double(max)).rounded()))
+            })
+        }
+        if let max = dimmer.volume?.max {
+            volumeRow = slider(SliderRow(name: "Volume", symbol: Symbols.volume,
+                                         onIcon: { [weak self] in self?.dimmer.toggleMute { self?.showLevels() } }) { [dimmer] in
+                dimmer?.setVolume(Int(($0 * Double(max)).rounded()))
+            })
+        }
+        if brightnessRow != nil || volumeRow != nil { menu.addItem(.separator()) }
+        showLevels()
+        dimmer.refreshLevels()
+
         info(dimmer.status)
         info("Presence sensor: \(dimmer.sensor.state.rawValue)")
         if !dimmer.hasDDC { info("⚠︎ No DDC — using software dimming") }
         menu.addItem(.separator())
 
-        action("Enabled", #selector(toggleEnabled), on: s.enabled)
+        action("Dim Automatically", #selector(toggleEnabled), on: s.enabled)
         sub("Dim After Inactivity") { m in
             for sec in [30, 60, 120, 180, 300, 600, 900, 1800] {
                 action(sec < 60 ? "\(sec) seconds" : "\(sec / 60) minute\(sec == 60 ? "" : "s")", #selector(setTimeout(_:)),
@@ -119,6 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         menu.addItem(.separator())
+        action("Volume & Brightness Keys Control Monitor", #selector(toggleKeys), on: s.mediaKeys)
+        if s.mediaKeys, !keys.isWorking { action("⚠︎ Keys Need Accessibility Permission…", #selector(askPermission)) }
         action("Dim Now (move mouse to restore)", #selector(dimNow))
         action("Launch at Login", #selector(toggleLogin), on: LoginItem.isEnabled)
         menu.addItem(.separator())
@@ -139,6 +212,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Let the click's own mouse-up settle before dimming, or it would immediately count as activity.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { self.dimmer.dimNow() }
     }
+    @objc private func toggleKeys() { s.mediaKeys.toggle(); s.mediaKeys ? keys.start() : keys.stop() }
+    @objc private func askPermission() { MediaKeys.askForPermission() }
     @objc private func toggleLogin() { LoginItem.isEnabled.toggle() }
 }
 

@@ -21,7 +21,7 @@ final class Dimmer {
     let settings = Settings.shared
     let sensor = PresenceSensor()
     let usb = MonitorUSBWatcher()
-    private let ddc = DDC()
+    private var ddc = DDC()                  // replaced when the monitor is reconnected; main thread only
     private let q = DispatchQueue(label: "presencedim.ddc")
 
     private var timer: Timer?
@@ -40,11 +40,7 @@ final class Dimmer {
     var hasDDC: Bool { ddc != nil }
 
     init() {
-        if let pending = settings.pendingRestore, let ddc {
-            // Previous run ended while dimmed — put the brightness back.
-            q.async { _ = ddc.write(.brightness, pending) }
-            settings.pendingRestore = nil
-        }
+        connect()
         sensor.onChange = { [weak self] s in self?.sensorChanged(s) }
         sensor.onAttentionChange = { [weak self] in self?.onUpdate?() }
         let nc = NSWorkspace.shared.notificationCenter
@@ -52,7 +48,10 @@ final class Dimmer {
             guard let self else { return }
             if self.phase != .active { self.restore(reason: "display woke") }
             self.sensor.reactivate()
+            self.connect()
         }
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in self?.connect() }
         nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.sensor.reactivate()
         }
@@ -159,6 +158,135 @@ final class Dimmer {
         }
     }
 
+    // MARK: - Brightness and volume controls
+
+    struct Level {
+        var value: Int, max: Int
+        var fraction: Double { max > 0 ? Double(value) / Double(max) : 0 }
+    }
+
+    /// The monitor's own settings; nil if it doesn't offer them. While dimmed, `brightness` is the
+    /// value that will be restored.
+    private(set) var brightness: Level?
+    private(set) var volume: Level?
+    var onLevelsChange: (() -> Void)?
+    private var edits = 0                    // drops readings that were overtaken by a change made here
+    private var lastRead = Date.distantPast
+    private var pendingWrites: [VCP: Int] = [:]
+    private var connecting = false
+
+    /// Find the monitor (again) and read its levels. The link changes when it's replugged or power cycled,
+    /// and it may need a few seconds before it answers.
+    private func connect(attempt: Int = 0) {
+        guard !connecting else { return }
+        connecting = true
+        let old = ddc, seen = edits
+        q.async { [weak self] in
+            var link = old
+            var b = link?.read(.brightness)
+            if b == nil { link = DDC(); b = link?.read(.brightness) }
+            let v = b == nil ? nil : link?.read(.volume)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.connecting = false
+                self.ddc = link
+                guard let b else {
+                    if attempt < 5 { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.connect(attempt: attempt + 1) } }
+                    return
+                }
+                self.store(brightness: b, volume: v, seen: seen)
+                if self.phase == .active, self.savedBrightness == nil, let pending = self.settings.pendingRestore {
+                    // Previous run ended while dimmed — put the brightness back.
+                    self.brightness?.value = pending
+                    self.send(.brightness, pending)
+                    self.settings.pendingRestore = nil
+                }
+            }
+        }
+    }
+
+    /// Re-read the levels, which can also be changed with the monitor's own buttons.
+    func refreshLevels(then done: (() -> Void)? = nil) {
+        let ddc = self.ddc, seen = edits, hasVolume = volume != nil
+        q.async { [weak self] in
+            let b = ddc?.read(.brightness), v = hasVolume ? ddc?.read(.volume) : nil
+            DispatchQueue.main.async { self?.store(brightness: b, volume: v, seen: seen); done?() }
+        }
+    }
+
+    private func store(brightness b: (current: Int, max: Int)?, volume v: (current: Int, max: Int)?, seen: Int) {
+        guard seen == edits else { return }
+        if let b, b.max > 0, phase == .active, savedBrightness == nil { brightness = Level(value: b.current, max: b.max) }
+        if let v, v.max > 0 { volume = Level(value: v.current, max: v.max) }
+        lastRead = Date()
+        onLevelsChange?()
+    }
+
+    func setBrightness(_ value: Int) {
+        guard let max = brightness?.max else { return }
+        let value = min(Swift.max(value, 0), max)
+        edits += 1
+        brightness?.value = value
+        if savedBrightness != nil { savedBrightness = value; settings.pendingRestore = value }
+        if phase != .active { restore(reason: "brightness changed") }
+        send(.brightness, value)
+    }
+
+    func setVolume(_ value: Int) {
+        guard let max = volume?.max else { return }
+        let value = min(Swift.max(value, 0), max)
+        edits += 1
+        volume?.value = value
+        if value > 0 { settings.volumeBeforeMute = nil }
+        send(.volume, value)
+    }
+
+    /// One key press: 5% (on the 5% grid), or 1% when `fine`.
+    func stepBrightness(up: Bool, fine: Bool, then done: @escaping () -> Void) {
+        withFreshLevels { [self] in
+            if let b = brightness { setBrightness(Self.step(b, up: up, fine: fine)) }
+            done()
+        }
+    }
+
+    func stepVolume(up: Bool, fine: Bool, then done: @escaping () -> Void) {
+        withFreshLevels { [self] in
+            if up, volume?.value == 0, let before = settings.volumeBeforeMute { setVolume(before) }
+            else if let v = volume { setVolume(Self.step(v, up: up, fine: fine)) }
+            done()
+        }
+    }
+
+    /// Muting sets the volume to 0: this monitor has no mute command (VCP 0x8D is unsupported).
+    func toggleMute(then done: (() -> Void)? = nil) {
+        withFreshLevels { [self] in
+            if let v = volume {
+                if v.value > 0 { setVolume(0); settings.volumeBeforeMute = v.value }
+                else { setVolume(settings.volumeBeforeMute ?? v.max / 5) }
+            }
+            done?()
+        }
+    }
+
+    static func step(_ l: Level, up: Bool, fine: Bool) -> Int {
+        let size = fine ? 1 : max(1, l.max / 20)
+        return min(l.max, max(0, up ? (l.value / size + 1) * size : (l.value - 1) / size * size))
+    }
+
+    private func withFreshLevels(_ body: @escaping () -> Void) {
+        if Date().timeIntervalSince(lastRead) < 5 { lastRead = Date(); body() } else { refreshLevels(then: body) }
+    }
+
+    /// Dragging a slider produces changes faster than the monitor accepts them, so only the newest is sent.
+    private func send(_ vcp: VCP, _ value: Int) {
+        guard let ddc else { return }
+        guard pendingWrites.updateValue(value, forKey: vcp) == nil else { return }
+        q.async { [weak self] in
+            guard let v = DispatchQueue.main.sync(execute: { self?.pendingWrites.removeValue(forKey: vcp) }) else { return }
+            ddc.write(vcp, v)
+        }
+    }
+
     // MARK: - Dim / restore
 
     func dimNow() { dim() }
@@ -192,6 +320,7 @@ final class Dimmer {
                 guard self.currentToken() == token else { return }
                 self.savedBrightness = start
                 self.settings.pendingRestore = start
+                self.brightness?.value = start
             }
             guard start > target, self.currentToken() == token else { return }
             let steps = 6
